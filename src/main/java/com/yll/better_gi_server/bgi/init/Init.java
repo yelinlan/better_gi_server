@@ -1,65 +1,69 @@
 package com.yll.better_gi_server.bgi.init;
 
-import cn.hutool.core.date.DateUtil;
-import cn.hutool.core.io.FileUtil;
-import com.yll.better_gi_server.bgi.config.LogFileConfig;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.CommandLineRunner;
-import org.springframework.stereotype.Component;
+import com.yll.better_gi_server.bgi.common.AppLogger;
+import com.yll.better_gi_server.bgi.common.CommandExecutor;
+import com.yll.better_gi_server.bgi.config.AppConfig;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
 /**
- *@项目名称: better_gi_server
- *@类名称: Init
- *@类描述:
- *@创建人: yll
- *@创建时间: 2025/2/14 20:19
- **/
-@Slf4j
-@Component
-@RequiredArgsConstructor
-public class Init implements CommandLineRunner {
+ * 启动时初始化：清理昨日日志、静音、拉起 BetterGI 一条龙。
+ * 行为与原 Spring Boot 的 CommandLineRunner 版本一致。
+ */
+public final class Init {
 
-	private final LogFileConfig logFileConfig;
-	@Value("${server.port}")
-	private int serverPort;
-	@Value("${server.servlet.context-path}")
-	private String contextPath;
+    private static final String TAG = "init";
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
 
-	@Override
-	public void run(String... args) throws Exception {
-		log.info("【better gi】 回调接口是：http://localhost:{}{}/{}", serverPort, contextPath, "shutdown");
-		//删除昨天的日志文件
-		FileUtil.del(logFileConfig.getPath() + DateUtil.format(DateUtil.yesterday(), "yyyyMMdd") + ".log");
-		//获取当前日期，格式为 yyyyMMdd
-		String fileName = logFileConfig.getPath() + DateUtil.format(DateUtil.date(), "yyyyMMdd") + ".log";
-		//检查文件是否存在
-		if (!FileUtil.exist(fileName)) {
-			//不存在则创建
-			FileUtil.touch(fileName);
-			//静音
-			Runtime.getRuntime().exec("net stop \"Audiosrv\"");
-			//启动BGI 一条龙程序。"C:\Program Files\BetterGI\BetterGI.exe" startOneDragon
-			new Thread(() -> {
-				log.info("启动BGI 一条龙程序！");
-				try {
-					Runtime.getRuntime().exec(logFileConfig.getStartScript()[0]);
-				} catch (IOException e) {
-					throw new RuntimeException(e);
-				}
-			}).start();
-		} else {
-			// 文件存在，不静音
-			Runtime.getRuntime().exec("net start \"Audiosrv\"");
-			log.info("文件{}已存在（今日任务已经执行）", fileName);
-			log.info("{}秒后，将自动关闭窗口", logFileConfig.getCloseSecond());
-			//睡眠1min
-			Thread.sleep(logFileConfig.getCloseSecond() * 1000);
-			//退出应用
-			System.exit(0);
-		}
-	}
+    private final AppConfig config;
+
+    public Init(AppConfig config) {
+        this.config = config;
+    }
+
+    /** 返回值：true=今日任务首次启动（需继续起服务）；false=今日已执行（调用方应退出）。 */
+    public boolean run() throws Exception {
+        AppLogger.info(TAG, "【better gi】回调接口是：http://localhost:" + config.getPort()
+                + config.getContextPath() + "/shutdown");
+
+        Path logDir = Path.of(config.getPath());
+        Files.createDirectories(logDir);
+
+        LocalDate today = LocalDate.now();
+        Files.deleteIfExists(logDir.resolve(DATE_FORMATTER.format(today.minusDays(1)) + ".log"));
+
+        Path todayLog = logDir.resolve(DATE_FORMATTER.format(today) + ".log");
+        if (Files.notExists(todayLog)) {
+            Files.createFile(todayLog);
+            CommandExecutor.muteAudio(config.getNircmdPath());
+            startBetterGi();
+            return true;
+        }
+
+        CommandExecutor.restoreAudio(config.getNircmdPath());
+        AppLogger.info(TAG, "文件 " + todayLog + " 已存在（今日任务已经执行）");
+        AppLogger.info(TAG, config.getCloseSecond() + " 秒后，将自动关闭窗口");
+        Thread.sleep(config.getCloseSecond() * 1000);
+        return false;
+    }
+
+    /** 启动 BetterGI，逐条执行 startScript。 */
+    private void startBetterGi() {
+        Thread thread = new Thread(() -> {
+            for (String script : config.getStartScript()) {
+                AppLogger.info(TAG, "启动 BGI 一条龙程序：" + script);
+                try {
+                    CommandExecutor.execute(script);
+                } catch (IOException e) {
+                    AppLogger.error(TAG, "启动 BGI 失败：" + script + " —— " + e.getMessage());
+                }
+            }
+        }, "bettergi-starter");
+        thread.setDaemon(true);
+        thread.start();
+    }
 }

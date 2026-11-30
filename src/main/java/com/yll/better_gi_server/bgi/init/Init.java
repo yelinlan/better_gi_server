@@ -30,6 +30,8 @@ public final class Init {
         AppLogger.info(TAG, "【better gi】回调接口是：http://localhost:" + config.getPort()
                 + config.getContextPath() + "/shutdown");
 
+        AppLogger.info(TAG, "BetterGI 路径：" + config.getBettergiPath());
+
         Path logDir = Path.of(config.getPath());
         Files.createDirectories(logDir);
 

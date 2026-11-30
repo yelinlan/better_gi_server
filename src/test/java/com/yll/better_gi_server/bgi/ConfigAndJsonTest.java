@@ -35,6 +35,7 @@ class ConfigAndJsonTest {
 
         assertEquals(9090, config.getPort());
         assertEquals("/hook", config.getContextPath());
+        // 绝对路径原样保留；相对路径会基于 jar 目录解析（此处为绝对路径，不变）
         assertEquals("D:\\tmp\\", config.getPath());
         assertEquals("D:\\tools\\nircmd.exe", config.getNircmdPath());
         assertEquals(List.of("cmd /c echo start"), config.getStartScript());
@@ -44,12 +45,32 @@ class ConfigAndJsonTest {
     }
 
     @Test
-    void shouldKeepDefaultsWhenPropertiesMissing() {
+    void shouldKeepSensibleDefaultsWhenPropertiesMissing() {
         AppConfig config = AppConfig.from(new Properties());
         assertTrue(config.getCloseSecond() > 0);
-        assertEquals("C:\\Users\\Administrator\\Desktop\\auto\\nircmd.exe", config.getNircmdPath());
+        // 默认相对路径应被解析为基于程序目录的绝对路径，不再写死 Administrator
+        assertTrue(config.getNircmdPath().replace('\\', '/').endsWith("/nircmd.exe"));
+        assertTrue(java.nio.file.Path.of(config.getPath()).isAbsolute(), config.getPath());
         assertEquals(List.of(EventEnum.DRAGON_END), config.getEvent());
-        assertTrue(config.getStartScript().get(0).contains("BetterGI.exe"));
+        // 占位符 {bettergi} 已被替换为真实路径或回退的 BetterGI.exe
+        String start = config.getStartScript().get(0);
+        assertTrue(start.contains("BetterGI.exe"), start);
+        assertTrue(!start.contains("{bettergi}"), "占位符应被替换");
+    }
+
+    @Test
+    void shouldResolveRelativePathsAgainstAppDir() {
+        Properties props = new Properties();
+        props.setProperty("log.file.path", "mydir");
+        props.setProperty("log.file.nircmdPath", "tools/nircmd.exe");
+        props.setProperty("logging.file.name", "logs/app.log");
+
+        AppConfig config = AppConfig.from(props);
+
+        assertTrue(java.nio.file.Path.of(config.getPath()).isAbsolute());
+        assertTrue(config.getPath().replace('\\', '/').endsWith("/mydir"));
+        assertTrue(config.getNircmdPath().replace('\\', '/').endsWith("/tools/nircmd.exe"));
+        assertTrue(config.getLogFile().replace('\\', '/').endsWith("/logs/app.log"));
     }
 
     @Test
